@@ -1,0 +1,361 @@
+import win.ui;
+import win.ui.menu;
+import win.util.tray;
+import web.view;
+import web.json;
+import fsys;
+import inet.http;
+import inet.url;
+import crypt;
+import process;
+import sys.comPort;
+import sio;
+import hid;
+import wsock.tcp.simpleHttpServer;
+
+
+import inet;
+
+
+
+/*DSG{{*/
+var mainForm = win.form(
+    text = "SaaS 桌面客户端";
+    right = 1200;
+    bottom = 800;
+    icon = "\res\app.ico"
+)
+/*}}*/
+
+// ================= 1. 终极形态切换开关 =================
+var UseRemoteSaas = false; // false = 加载本地 wwwroot；true = 加载云端 SaaS
+var RemoteSaasUrl = "https://yourdomain.com";
+var LocalVirtualHost = "app.local";
+var ShellVersion = "1.0.1";
+// ========================================================
+
+var appDataDir = io.appData("SaaSDesktopShell");
+fsys.createDir(appDataDir);
+
+// 创建 WebView2 控件（IDE 调试时自动开启 F12，发布成 exe 后自动禁用）
+var wb = web.view(mainForm, fsys.joinpath(appDataDir, "WebView2Cache"), {
+    enableDevTools = _STUDIO_INVOKED;
+    enableDefaultContextMenus = _STUDIO_INVOKED;
+});
+
+// ================= 2. 域名安全白名单校验 =================
+var AllowedHosts = {
+    ["app.local"] = true;
+    ["yourdomain.com"] = true;
+    ["localhost"] = true;
+    ["127.0.0.1"] = true;
+};
+
+/*
+var ensureTrustedOrigin = function() {
+    var currentUrl = wb.location;
+    if (!currentUrl) error("无效的页面来源");
+    var uri = inet.url.split(currentUrl);
+    var host = string.lower(uri.host || "");
+    if (!AllowedHosts[host]) {
+        error("拒绝来自未授权域名的调用: " + host);
+    }
+};
+*/
+
+var ensureTrustedOrigin = function() {
+    var currentUrl = wb.location;
+    //console.log("当前触发调用的 URL:", currentUrl);
+    if (!currentUrl) error("无效的页面来源");
+    var uri = inet.url.split(currentUrl);
+    var host = string.lower(uri.host || "");
+    if (!AllowedHosts[host]) {
+        //console.log("白名单拦截了 Host:", host);
+        error("拒绝来自未授权域名的调用: " + host);
+    }
+};
+
+// 自动放行网页调用摄像头与麦克风权限
+wb.onPermissionRequested = function(permissionKind, uri, isUserInitiated) {
+    if (permissionKind == 1 || permissionKind == 2) {
+        return true;
+    }
+};
+
+// ================= 3. 暴露给 JS 的本地硬件与系统桥接对象 =================
+var sioPort = null;
+var hidDevice = null;
+
+wb.external = {
+    // 1) 获取外壳版本
+    GetShellVersion = function() {
+        return ShellVersion;
+    };
+
+    // 2) 本地文件读写
+    ReadLocalFile = function(fileName) {
+        ensureTrustedOrigin();
+        var fullPath = fsys.joinpath(appDataDir, fsys.getFileName(fileName));
+        return io.exist(fullPath) ? string.load(fullPath) : "";
+    };
+
+    WriteLocalFile = function(fileName, content) {
+        ensureTrustedOrigin();
+        var fullPath = fsys.joinpath(appDataDir, fsys.getFileName(fileName));
+        string.save(fullPath, content);
+        return true;
+    };
+
+    // 3) 保存摄像头抓拍的 Base64 为本地 JPG 文件
+    SavePhotoToJpg = function(base64Data, fileName) {
+        ensureTrustedOrigin();
+        var photoDir = fsys.joinpath(appDataDir, "Photos");
+        fsys.createDir(photoDir);
+
+        var commaPos = string.indexOf(base64Data, ",");
+        var pureBase64 = commaPos ? string.slice(base64Data, commaPos + 1) : base64Data;
+        var imgBytes = crypt.decodeBin(pureBase64);
+
+        var safeName = #fileName ? fsys.getFileName(fileName) : ("photo_" + tostring(time.now(), "%Y%m%d_%H%M%S") + ".jpg");
+        var fullPath = fsys.joinpath(photoDir, safeName);
+        string.save(fullPath, imgBytes);
+        return fullPath;
+    };
+
+    // 4) 标准串口枚举与打开（使用 sys.comPort 和 sio）
+    GetSerialPorts = function() {
+        ensureTrustedOrigin();
+        var ports = sys.comPort.list() || {};
+        return web.json.stringify(ports);
+    };
+
+    OpenSerialPort = function(portName, baudRate) {
+        ensureTrustedOrigin();
+        if (sioPort) {
+            sioPort.close();
+            sioPort = null;
+        }
+        var err;
+        sioPort, err = sio.port(portName);
+        if (!sioPort) error("打开串口失败: " + tostring(err));
+        sioPort.ioctl(baudRate, 8, 1, "none");
+
+        // 接收串口数据回调（自动在界面线程触发，无需手写死循环线程）
+        sioPort.termCntIrq(1, function(port) {
+            var data = port.read();
+            if (#data) {
+                var safeJson = web.json.stringify(data);
+                wb.doScript("window.dispatchEvent(new CustomEvent('serial-data', { detail: " + safeJson + " }));");
+            }
+        });
+        return true;
+    };
+
+    // 5) 原生系统 DLL 测试与厂商硬件读卡 DLL 调用
+    TestNativeDll = function(message) {
+        ensureTrustedOrigin();
+        var kernel32 = raw.loadDll("kernel32.dll");
+        var user32 = raw.loadDll("user32.dll");
+        //kernel32.Beep(800, 300);
+        ::Kernel32.Beep(800, 300);
+        
+           // 第一个参数传入 mainForm.hwnd，使系统弹窗绑定主窗口成为模态对话框（未关闭前主界面不可操作）
+        // 0x40 (_MB_ICONINFORMATION) | 0x10000 (_MB_SETFOREGROUND)
+        var btn = ::User32.MessageBoxW(mainForm.hwnd, message, "来自 aardio 原生 DLL 的模态调用测试", 0x40 | 0x10000);
+        //var btn = user32.MessageBoxW(0, message, "来自 aardio 原生 DLL 的调用测试", 0x40);
+        return "DLL 调用成功，用户点击返回值: " + tostring(btn);
+    };
+
+    ReadCardFromDll = function(cardType) {
+        ensureTrustedOrigin();
+        var dllPath = io.fullpath("\dll\vendor_device.dll");
+        if (!io.exist(dllPath)) {
+            return web.json.stringify({ code = -1, error = "未找到 dll\\vendor_device.dll" });
+        }
+
+        // 加载 32 位厂商动态库（stdcall 调用约定）
+        var vendorDll = raw.loadDll(dllPath, , "stdcall");
+        // 兼容 Clang/LLD 导出的不带前导下划线名称 (Vendor_ReadIdCard@8) 或纯净名称
+        /*
+var readIdFunc = vendorDll.api("Vendor_ReadIdCard@8", "int(pointer outBuffer, int bufferSize)", "stdcall")
+            || vendorDll.api("Vendor_ReadIdCard", "int(pointer outBuffer, int bufferSize)", "stdcall");
+        var readIcFunc = vendorDll.api("Vendor_ReadIcCard@8", "int(pointer outBuffer, int bufferSize)", "stdcall")
+            || vendorDll.api("Vendor_ReadIcCard", "int(pointer outBuffer, int bufferSize)", "stdcall");
+*/
+            
+        var outBuf = raw.buffer(256);
+        var ret = 0;
+
+        if (string.cmp(cardType, "IC") == 0) {
+            ret = vendorDll.Vendor_ReadIcCard(outBuf, 256);
+        } else {
+            ret = vendorDll.Vendor_ReadIdCard(outBuf, 256);
+        }
+
+        var rawText = raw.str(outBuf);
+        return web.json.stringify({ code = ret, type = string.upper(cardType), result = rawText });
+    };
+
+        // 6) USB HID 免驱设备枚举与收发（严格遵循 aardio 官方 hid 库规范）
+    GetHidDevices = function() {
+        ensureTrustedOrigin();
+        var list = {};
+        // 官方文档标准迭代器：hid.device.each()
+        for (deviceInfo in hid.device.each()) {
+            table.push(list, {
+                vid = string.format("0x%04X", deviceInfo.vendorId || 0);
+                pid = string.format("0x%04X", deviceInfo.productId || 0);
+                vendorId = deviceInfo.vendorId || 0;
+                productId = deviceInfo.productId || 0;
+                productName = deviceInfo.productString || deviceInfo.manufacturerString || "USB HID 设备";
+                path = deviceInfo.path;
+            });
+        }
+        // 强制按 JSON 数组格式输出
+        return web.json.stringify(list, false, true);
+    };
+
+    OpenHidDevice = function(vendorId, productId) {
+        ensureTrustedOrigin();
+        if (hidDevice) {
+            hidDevice.close();
+            hidDevice = null;
+        }
+
+        // 官方标准打开方式：支持直接传 (vendorId, productId) 或设备 path
+        hidDevice = hid.device(vendorId, productId);
+        if (!hidDevice) error("打开 HID 设备失败（鼠标/键盘等系统独占设备无法被应用层直接打开）");
+
+        // 开启后台线程持续读取 HID 报文并推送给网页 JS
+        thread.invoke(function(dev, wbObj) {
+            while (dev) {
+                var bin = dev.read(64); // 读取最多 64 字节
+                if (#bin) {
+                    var hexStr = string.upper(string.hex(bin, " "));
+                    var safeJson = web.json.stringify(hexStr);
+                    wbObj.doScript("window.dispatchEvent(new CustomEvent('hid-data', { detail: " + safeJson + " }));");
+                }
+                sleep(10);
+            }
+        }, hidDevice, wb);
+
+        return true;
+    };
+
+    SendHidHexData = function(hexString) {
+        ensureTrustedOrigin();
+        if (!hidDevice) error("请先打开 HID 设备");
+        var cleanHex = string.replace(hexString, "[\s\-,]", "");
+        var binData = string.unhex(cleanHex);
+        // hid.device.write(数据, 长度, 报告ID)，默认报告 ID 为 0
+        hidDevice.write(binData, #binData, 0);
+        return true;
+    };
+
+    // 7) 客户端静默自动更新下载模块
+    // 7) 客户端静默自动更新下载模块（与串口/HID 保持一致的线程安全写法）
+    DownloadAndInstallUpdate = function(installerUrl) {
+        ensureTrustedOrigin();
+        if (!string.startWith(installerUrl, "https://", true)) {
+            error("仅允许通过 HTTPS 协议下载更新包");
+        }
+
+        thread.invoke(function(url, wbObj) {
+            import inet.httpFile;
+            import process;
+            import win;
+
+            var tempFile = io.tmpname("SaaSShell_Update_") + ".exe";
+            var remoteFile = inet.httpFile(url, tempFile);
+            var totalLen = 0;
+            var lastPercent = -1;
+
+            remoteFile.onReceiveBegin = function(statusCode, contentLength, fileSize) {
+                totalLen = contentLength || 0;
+            };
+
+            // 直接调用 wbObj.doScript（无需嵌套 formObj.invoke，避免跨线程闭包丢失 upvalue）
+            remoteFile.onReceive = function(str, downSize, contentLength) {
+                var total = contentLength || totalLen;
+                if (total > 0) {
+                    var pct = math.floor(downSize * 100 / total);
+                    if (pct > 100) pct = 100;
+                    if (pct != lastPercent) {
+                        lastPercent = pct;
+                        wbObj.doScript("window.dispatchEvent(new CustomEvent('update-progress', { detail: " + pct + " }));");
+                    }
+                }
+            };
+
+            var ok, err = remoteFile.download();
+            remoteFile.close();
+
+            if (ok && io.exist(tempFile)) {
+                wbObj.doScript("window.dispatchEvent(new CustomEvent('update-progress', { detail: 100 }));");
+                sleep(300);
+                process.execute(tempFile, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART");
+                sleep(500);
+                win.quitMessage();
+            }
+            else {
+                var errMsg = tostring(err || "网络连接超时或安装包地址无效");
+                wbObj.doScript("alert('更新包下载失败: " + errMsg + "');");
+            }
+        }, installerUrl, wb);
+
+        return "已启动后台下载，请留意进度条...";
+    };
+
+
+};
+
+// ================= 4. Windows 系统托盘与关闭最小化 =================
+var isRealExit = false;
+var tray = win.util.tray(mainForm);
+tray.tip = "SaaS 桌面客户端（后台运行中）";
+
+var trayMenu = win.ui.popmenu(mainForm);
+trayMenu.add("打开主界面", function() {
+    mainForm.show(true);
+    win.setForeground(mainForm.hwnd);
+});
+trayMenu.add();
+trayMenu.add("彻底退出程序", function() {
+    isRealExit = true;
+    tray.delete();
+    win.quitMessage();
+});
+
+mainForm.onTrayMessage = {
+    [0x203/*_WM_LBUTTONDBLCLK*/] = function(wParam) {
+        mainForm.show(true);
+        win.setForeground(mainForm.hwnd);
+    };
+    [0x205/*_WM_RBUTTONUP*/] = function(wParam) {
+        win.setForeground(mainForm.hwnd);
+        var pt = ::POINT();
+        ::User32.GetCursorPos(pt);
+        trayMenu.popup(pt.x, pt.y, true);
+    };
+};
+
+mainForm.onClose = function(hwnd, message, wParam, lParam) {
+    if (!isRealExit) {
+        mainForm.show(false);
+        tray.pop("程序已最小化到系统托盘，硬件服务仍在后台运行。", "SaaS 桌面客户端");
+        return false;
+    }
+    tray.delete();
+};
+
+// ================= 5. 加载页面 =================
+if (UseRemoteSaas) {
+    wb.go(RemoteSaasUrl);
+} else {
+    // 启动内置多线程异步本地 HTTP 服务，将 \wwwroot\ 映射为 http://127.0.0.1:空闲端口/
+    var localUrl = wsock.tcp.simpleHttpServer.startUrl("\wwwroot\index.html");
+    wb.go(localUrl);
+}
+
+mainForm.show();
+return win.loopMessage();

@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
 $versionManifest = @{
     latestVersion      = $version
     minRequiredVersion = $version
-    releaseNotes       = "1. 客户端外壳更新至 v$version`n2. 极速单文件原生内核，优化硬件通信稳定性"
+    releaseNotes       = "1. 客户端外壳更新至 v$version`n2. 屏蔽各类网页操作快捷键（屏蔽 Ctrl+U (查看源码)、Ctrl+P (打印)、Ctrl+S (另存为)等）"
     downloadUrl        = "$releaseBaseUrl/$setupName"
     portableUrl        = "$releaseBaseUrl/$portableExeName"
 } | ConvertTo-Json -Depth 3

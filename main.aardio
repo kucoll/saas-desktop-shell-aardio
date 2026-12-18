@@ -35,10 +35,70 @@ var appDataDir = io.appData("SaaSDesktopShell");
 fsys.createDir(appDataDir);
 
 // 创建 WebView2 控件（IDE 调试时自动开启 F12，发布成 exe 后自动禁用）
+/*
 var wb = web.view(mainForm, fsys.joinpath(appDataDir, "WebView2Cache"), {
     enableDevTools = _STUDIO_INVOKED;
     enableDefaultContextMenus = _STUDIO_INVOKED;
 });
+*/
+
+//定义字符串 initScript，赋值为需要执行的 JavaScript
+var initScript = /****
+
+//禁止页面刷新
+document.onkeydown = function (e) {
+    if (e.key == "F5" || (e.ctrlKey && e.key == "r") ) {
+        e.preventDefault(); 
+    }
+} 
+ 
+//禁止滚轮缩放
+document.addEventListener('wheel', function(e) {
+    if(e.ctrlKey) {
+        e.preventDefault();
+    }
+}, { passive: false });
+
+window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);
+
+window.addEventListener('keydown', function(e) {
+        const key = e.key.toLowerCase();
+        // 禁止页面刷新
+        if (e.key == "F5" || (e.ctrlKey && e.key == "r") ) {
+        	e.preventDefault(); 
+    	}
+        // 屏蔽 F12
+        if (e.key === 'F12') {
+            e.preventDefault();
+        }
+        // 屏蔽 Ctrl+Shift+I / Ctrl+Shift+J / Ctrl+Shift+C (开发者工具快捷键)
+        if (e.ctrlKey && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) {
+            e.preventDefault();
+        }
+        // 屏蔽 Ctrl+U (查看源码)、Ctrl+P (打印)、Ctrl+S (另存为)
+        if (e.ctrlKey && (key === 'u' || key === 'p' || key === 's')) {
+            e.preventDefault();
+        }
+	}, true);
+
+****/
+
+// 1. 创建 WebView2 控件
+var wb = web.view(mainForm, fsys.joinpath(appDataDir, "WebView2Cache"));
+
+// 2. 仅在打包发布为独立 EXE 后（_STUDIO_INVOKED 为 false）锁定开发者工具、右键与浏览器快捷键
+// 【重要】必须在 wb.go() 打开网页之前调用才会生效！
+if (!_STUDIO_INVOKED) {
+    // 禁用 F12、Ctrl+Shift+I 及右键“检查”菜单（官方方法调用）
+    wb.enableDevTools(false);
+
+    // 禁用网页默认右键菜单（官方方法调用，若当前库版本无此方法，下方 preloadScript 也会兜底拦截）
+    if (wb.enableDefaultContextMenus) {
+        wb.enableDefaultContextMenus(false);
+    }
+}
+// 注入初始化脚本：彻底屏蔽右键菜单、F12、Ctrl+U（查看源码）、Ctrl+P（打印）、Ctrl+S（保存网页）
+wb.preloadScript(initScript);
 
 // ================= 2. 域名安全白名单校验 =================
 var AllowedHosts = {
@@ -316,7 +376,19 @@ var readIdFunc = vendorDll.api("Vendor_ReadIdCard@8", "int(pointer outBuffer, in
 
         return "已启动后台下载，请留意进度条...";
     };
-
+	
+	// 8) 代理拉取远程更新 JSON（彻底绕过浏览器 CORS 跨域与 CDN 缓存限制）
+    FetchRemoteJson = function(url) {
+        ensureTrustedOrigin();
+        var http = inet.http();
+        // 添加禁止缓存头，确保每次拿到最新数据
+        http.addHeaders = "Cache-Control: no-cache\r\nPragma: no-cache";
+        var res, err = http.get(url);
+        http.close();
+        if (!res) error("拉取更新信息失败: " + tostring(err));
+         // 剔除 PowerShell 生成 JSON 时附带的 UTF-8 BOM 头 (\xEF\xBB\xBF)
+        return string.trimleft(res, '\xEF\xBB\xBF');
+    };
 
 };
 

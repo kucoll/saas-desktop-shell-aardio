@@ -1,7 +1,7 @@
 ﻿{
-    "latestVersion":  "1.0.1",
-    "minRequiredVersion":  "1.0.1",
-    "portableUrl":  "https://github.com/kucoll/saas-desktop-shell-aardio/releases/download/v1.0.1/SaaSDesktopShell_v1.0.1_Portable.exe",
-    "downloadUrl":  "https://github.com/kucoll/saas-desktop-shell-aardio/releases/download/v1.0.1/SaaSDesktopShell_Setup_v1.0.1.exe",
-    "releaseNotes":  "1. 客户端外壳更新至 v1.0.1\n2. 极速单文件原生内核，优化硬件通信稳定性"
+    "latestVersion":  "1.0.2",
+    "minRequiredVersion":  "1.0.2",
+    "portableUrl":  "https://github.com/kucoll/saas-desktop-shell-aardio/releases/download/v1.0.2/SaaSDesktopShell_v1.0.2_Portable.exe",
+    "downloadUrl":  "https://github.com/kucoll/saas-desktop-shell-aardio/releases/download/v1.0.2/SaaSDesktopShell_Setup_v1.0.2.exe",
+    "releaseNotes":  "1. 客户端外壳更新至 v1.0.2\n2. 屏蔽各类网页操作快捷键（屏蔽 Ctrl+U (查看源码)、Ctrl+P (打印)、Ctrl+S (另存为)等）"
 }

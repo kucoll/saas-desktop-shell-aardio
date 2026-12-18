@@ -50,6 +50,13 @@ git push origin main
 
 
 # 5. 调用 GitHub CLI (gh) 一键创建 Release 并上传绿色版与安装版附件
+
+
+# 同步 Git 标签到最新提交，并发布或覆盖更新 GitHub Release
+Write-Host "正在同步标签 v$version 到最新代码提交..." -ForegroundColor Yellow
+git tag -f "v$version"
+git push -f origin "v$version"
+
 # GitHub Release 智能发布：如果该版本 Release 已存在则强制覆盖附件，不存在则新建
 Write-Host "正在同步安装包到 GitHub Releases (v$version)..." -ForegroundColor Yellow
 gh release view "v$version" >$null 2>&1

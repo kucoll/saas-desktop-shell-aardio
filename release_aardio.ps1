@@ -59,9 +59,14 @@ git push -f origin "v$version"
 
 # GitHub Release 智能发布：如果该版本 Release 已存在则强制覆盖附件，不存在则新建
 Write-Host "正在同步安装包到 GitHub Releases (v$version)..." -ForegroundColor Yellow
+# 临时允许外部命令输出 stderr，避免 "release not found" 触发致命中断
+$ErrorActionPreference = "Continue"
 gh release view "v$version" >$null 2>&1
+$releaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = "Stop"
 
-if ($LASTEXITCODE -eq 0) {
+
+if ($releaseExists) {
     Write-Host "检测到 v$version 已存在，正在强制覆盖更新附件..." -ForegroundColor Cyan
     gh release upload "v$version" "$artifactDir\*" --clobber
 } else {

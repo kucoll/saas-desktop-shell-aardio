@@ -12,7 +12,7 @@ import sys.comPort;
 import sio;
 import hid;
 import wsock.tcp.simpleHttpServer;
-
+import fsys.version;
 
 import inet;
 
@@ -31,7 +31,10 @@ var mainForm = win.form(
 var UseRemoteSaas = false; // false = 加载本地 wwwroot；true = 加载云端 SaaS
 var RemoteSaasUrl = "https://yourdomain.com";
 var LocalVirtualHost = "app.local";
-var ShellVersion = "1.0.1";
+//var ShellVersion = "1.0.1";
+// 自动获取当前 EXE 自身的文件版本号（例如 "1.0.0.1" 截取前三位 "1.0.0"）
+var exeVer = fsys.version.getInfo(io._exepath)[["productVersion"]] || "1.0.0";
+var ShellVersion = string.match(exeVer, "^\d+\.\d+\.\d+") || "1.0.0";
 // ========================================================
 
 var appDataDir = io.appData("SaaSDesktopShell");
@@ -168,13 +171,27 @@ wb.external = {
 
     ReadCardFromDll = function(cardType) {
         ensureTrustedOrigin();
+        
+        // 显式拼接当前 .exe 所在的物理运行目录 io._exedir
+        var dllPath = fsys.joinpath(io._exedir, "dll\vendor_device.dll");
+        
+        /*
         var dllPath = io.fullpath("\dll\vendor_device.dll");
         if (!io.exist(dllPath)) {
             return web.json.stringify({ code = -1, error = "未找到 dll\\vendor_device.dll" });
         }
-
         // 加载 32 位厂商动态库（stdcall 调用约定）
         var vendorDll = raw.loadDll(dllPath, , "stdcall");
+        */
+        
+        // 直接从内嵌资源读取二进制字节流（即使打包成单文件 EXE 也能直接读取）
+    	var dllBin = string.load("\dll\vendor_device.dll");
+    	if (!#dllBin) {
+        	return web.json.stringify({ code = -1, error = "内嵌资源中未找到 dll\\vendor_device.dll" });
+    	}
+        var vendorDll = raw.loadDll(dllBin, , "stdcall");
+        
+        
         // 兼容 Clang/LLD 导出的不带前导下划线名称 (Vendor_ReadIdCard@8) 或纯净名称
         /*
 var readIdFunc = vendorDll.api("Vendor_ReadIdCard@8", "int(pointer outBuffer, int bufferSize)", "stdcall")

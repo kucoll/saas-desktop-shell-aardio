@@ -15,16 +15,9 @@ import wsock.tcp.simpleHttpServer;
 import fsys.version;
 
 import inet;
-
-
-
 /*DSG{{*/
-var mainForm = win.form(
-    text = "SaaS 桌面客户端";
-    right = 1200;
-    bottom = 800;
-    icon = "\res\app.ico"
-)
+var mainForm = win.form(text="SaaS 桌面客户端";right=1200;bottom=800;icon="\res\app.ico")
+mainForm.add()
 /*}}*/
 
 // ================= 1. 终极形态切换开关 =================
@@ -33,8 +26,9 @@ var RemoteSaasUrl = "https://yourdomain.com";
 var LocalVirtualHost = "app.local";
 //var ShellVersion = "1.0.1";
 // 自动获取当前 EXE 自身的文件版本号（例如 "1.0.0.1" 截取前三位 "1.0.0"）
-var exeVer = fsys.version.getInfo(io._exepath)[["productVersion"]] || "1.0.0";
-var ShellVersion = string.match(exeVer, "^\d+\.\d+\.\d+") || "1.0.0";
+var verInfo = fsys.version.getInfo(io._exepath);
+var pv = verInfo ? verInfo.productVersion : null;
+var ShellVersion = pv ? string.format("%d.%d.%d", pv.major, pv.minor, pv.build) : "1.0.0";
 // ========================================================
 
 var appDataDir = io.appData("SaaSDesktopShell");

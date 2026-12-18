@@ -1,0 +1,23 @@
+import console;
+import process.popen;
+
+console.open();
+var scriptPath = io.fullpath("/release_aardio.ps1");
+var workDir = io.fullpath("/");
+
+var prcs = process.popen("powershell.exe", {
+    "-NoProfile",
+    "-ExecutionPolicy", "Bypass",
+    "-File", scriptPath
+}, { workDir = workDir });
+
+if (prcs) {
+    for (all, out, err in prcs.each()) {
+        // 将系统命令行默认的 GBK(936) 转为 UTF-8(65001) 显示，彻底消除乱码
+        if (out) console.writeText(string.fromto(out, 936, 65001));
+        if (err) console.writeText(string.fromto(err, 936, 65001));
+    }
+    prcs.close();
+}
+
+console.pause(true, "执行结束，按任意键关闭窗口...");
